@@ -1,12 +1,12 @@
 from sqlalchemy.orm import Session, joinedload
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import logging
 
 from app.models.auth import User, Role, RefreshToken, LoginAttempt, AuditLog
 from app.models.demandeur import Demandeur
-from app.models.provider import Provider
+from app.models.provider import Provider, ServiceCategory
 from app.schemas.auth import (
     DemandeurRegisterRequest,
     PrestataireRegisterRequest,
@@ -23,6 +23,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+
 class AuthService:
     def __init__(self, db: Session):
         self.db = db
@@ -36,17 +37,9 @@ class AuthService:
     def check_email_exists(self, email: str) -> bool:
         return self.db.query(User).filter(User.email == email).first() is not None
     
-    def check_username_exists(self, username: str) -> bool:
-        return self.db.query(User).filter(User.username == username).first() is not None
-    
-    def _validate_unique_fields(self, email: str, username: str):
-        errors = []
+    def _validate_unique_fields(self, email: str):
         if self.check_email_exists(email):
-            errors.append("Email déjà utilisé")
-        if self.check_username_exists(username):
-            errors.append("Username déjà pris")
-        if errors:
-            raise HTTPException(status_code=400, detail="; ".join(errors))
+            raise HTTPException(status_code=400, detail="Email déjà utilisé")
     
     def _log_audit(self, user_id: int, action: str, entity: str, entity_id: int, details: str = None):
         try:
@@ -73,13 +66,30 @@ class AuthService:
             logger.error(f"Erreur login attempt: {e}")
             self.db.rollback()
     
+    def _get_or_create_category(self, category_name: str) -> ServiceCategory:
+        """
+        ✅ CHERCHER OU CRÉER LA CATÉGORIE AUTOMATIQUEMENT
+        """
+        category_name = category_name.upper().strip()
+        
+        # Chercher si la catégorie existe
+        category = self.db.query(ServiceCategory).filter_by(name=category_name).first()
+        
+        if not category:
+            # ✅ CRÉER LA CATÉGORIE SI ELLE N'EXISTE PAS
+            category = ServiceCategory(name=category_name)
+            self.db.add(category)
+            self.db.flush()  # Pour obtenir l'ID sans commit
+            logger.info(f"✅ Nouvelle catégorie créée: {category_name}")
+        
+        return category
+    
     def register_demandeur(self, data: DemandeurRegisterRequest) -> RegisterResponse:
         try:
-            self._validate_unique_fields(data.email, data.username)
+            self._validate_unique_fields(data.email)
             role = self.get_role_by_name("demandeur")
             
             user = User(
-                username=data.username,
                 email=data.email,
                 hashed_password=get_password_hash(data.password),
                 phone_number=data.phone_number,
@@ -120,11 +130,15 @@ class AuthService:
     
     def register_prestataire(self, data: PrestataireRegisterRequest) -> RegisterResponse:
         try:
-            self._validate_unique_fields(data.email, data.username)
+            self._validate_unique_fields(data.email)
             role = self.get_role_by_name("prestataire")
             
+            category_name = data.category.value
+            
+            # ✅ UTILISER LA MÉTHODE _get_or_create_category
+            category = self._get_or_create_category(category_name)
+            
             user = User(
-                username=data.username,
                 email=data.email,
                 hashed_password=get_password_hash(data.password),
                 phone_number=data.phone_number,
@@ -135,8 +149,6 @@ class AuthService:
             self.db.add(user)
             self.db.flush()
             
-            categories = data.service_categories.upper().strip()
-            
             prestataire = Provider(
                 user_id=user.id,
                 first_name=data.first_name,
@@ -144,17 +156,26 @@ class AuthService:
                 phone=data.phone_number,
                 bio=data.bio,
                 experience_years=data.experience_years,
-                service_categories=categories,
                 status='ACTIVE',
                 is_verified=True,
                 is_available=True
             )
             self.db.add(prestataire)
+            self.db.flush()
+            
+            prestataire.categories.append(category)
             
             self.db.commit()
             self.db.refresh(user)
+            self.db.refresh(prestataire)
             
-            self._log_audit(user.id, "PROVIDER_REGISTERED", "User", user.id, f"Type: prestataire, Categories: {categories}")
+            self._log_audit(
+                user.id, 
+                "PROVIDER_REGISTERED", 
+                "User", 
+                user.id, 
+                f"Type: prestataire, Category: {category.name}"
+            )
             
             return RegisterResponse(
                 message="Inscription prestataire réussie",
@@ -162,8 +183,9 @@ class AuthService:
                 email=user.email,
                 status=user.status,
                 redirect_to="/login",
-                note=None
+                note=f"Catégorie: {category.name}"
             )
+            
         except HTTPException:
             raise
         except Exception as e:
@@ -194,7 +216,7 @@ class AuthService:
         
         access_token = create_access_token(data={
             "sub": str(user.id), "email": user.email,
-            "role": user.role.name, "username": user.username
+            "role": user.role.name
         })
         refresh_token = create_refresh_token(data={"sub": str(user.id)})
         
@@ -215,15 +237,26 @@ class AuthService:
             "admin": "/admin/dashboard"
         }
         
+        demandeur = user.demandeur_profile
+        provider = user.provider_profile
+        
+        first_name = demandeur.first_name if demandeur else (provider.first_name if provider else "")
+        last_name = demandeur.last_name if demandeur else (provider.last_name if provider else "")
+        
         return LoginResponse(
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="bearer",
             expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
             user=UserInfo(
-                id=user.id, username=user.username, email=user.email,
-                role=user.role.name, status=user.status,
-                is_active=user.is_active, permissions=permissions
+                id=user.id,
+                first_name=first_name,
+                last_name=last_name,
+                email=user.email,
+                role=user.role.name,
+                status=user.status,
+                is_active=user.is_active,
+                permissions=permissions
             ),
             redirect_to=redirect_map.get(user.role.name, "/dashboard")
         )
@@ -254,7 +287,7 @@ class AuthService:
         
         new_access_token = create_access_token(data={
             "sub": str(user.id), "email": user.email,
-            "role": user.role.name, "username": user.username
+            "role": user.role.name
         })
         
         return {

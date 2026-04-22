@@ -36,7 +36,7 @@ class User(Base):
     __tablename__ = "users"
     
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    username = Column(String(100), unique=True, nullable=False, index=True)
+    # ❌ SUPPRIMÉ : username = Column(String(100), unique=True, nullable=False, index=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     hashed_password = Column(Text, nullable=False)
     phone_number = Column(String(20))
@@ -83,6 +83,6 @@ class AuditLog(Base):
     action = Column(String(200))
     entity = Column(String(200))
     entity_id = Column(BigInteger)
-    details = Column(Text)  # ✅ AJOUTÉ
+    details = Column(Text)
     ip_address = Column(String(50))
     created_at = Column(DateTime(timezone=True), server_default=func.now())

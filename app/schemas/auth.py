@@ -7,6 +7,18 @@ class UserRole(str, Enum):
     DEMANDEUR = "demandeur"
     PRESTATAIRE = "prestataire"
 
+class ServiceCategoryEnum(str, Enum):
+    PLOMBERIE = "PLOMBERIE"
+    ELECTRICITE = "ELECTRICITE"
+    MENUISERIE = "MENUISERIE"
+    PEINTURE = "PEINTURE"
+    JARDINAGE = "JARDINAGE"
+    MACONNERIE = "MACONNERIE"
+    CLIMATISATION = "CLIMATISATION"
+    MENUISERIE_ALUMINIUM = "MENUISERIE_ALUMINIUM"
+    PLOMBERIE_SANITAIRE = "PLOMBERIE_SANITAIRE"
+    REPARATION_ELECTROMENAGER = "REPARATION_ELECTROMENAGER"
+
 class RoleSelectionResponse(BaseModel):
     next_step: str
     redirect_to: str
@@ -14,14 +26,13 @@ class RoleSelectionResponse(BaseModel):
     optional_fields: List[str] = []
     message: str
 
-class DemandeurRegisterRequest(BaseModel):
-    username: str = Field(..., min_length=3, max_length=100)
+class BaseRegisterRequest(BaseModel):
     email: EmailStr
     phone_number: str = Field(..., min_length=8, max_length=20)
     password: str = Field(..., min_length=8, max_length=72)
     confirm_password: str = Field(..., min_length=8, max_length=72)
-    first_name: Optional[str] = Field(None, max_length=100)
-    last_name: Optional[str] = Field(None, max_length=100)
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
     
     @field_validator('confirm_password')
     @classmethod
@@ -30,8 +41,14 @@ class DemandeurRegisterRequest(BaseModel):
             raise ValueError('Les mots de passe ne correspondent pas')
         return v
 
-class PrestataireRegisterRequest(DemandeurRegisterRequest):
-    service_categories: str = Field(..., min_length=1)
+class DemandeurRegisterRequest(BaseRegisterRequest):
+    pass
+
+class PrestataireRegisterRequest(BaseRegisterRequest):
+    category: ServiceCategoryEnum = Field(
+        ..., 
+        description="Sélectionnez une catégorie de service"
+    )
     bio: Optional[str] = Field(None, max_length=1000)
     experience_years: Optional[int] = Field(None, ge=0, le=50)
 
@@ -49,7 +66,8 @@ class LoginRequest(BaseModel):
 
 class UserInfo(BaseModel):
     id: int
-    username: str
+    first_name: str
+    last_name: str
     email: str
     role: str
     status: str
@@ -71,14 +89,14 @@ class RefreshTokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+
 class UserProfileResponse(BaseModel):
     id: int
-    username: str
+    first_name: str
+    last_name: str
     email: str
     phone_number: Optional[str]
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    role: str  # ✅ Doit être string, pas objet
+    role: str
     status: str
     is_active: bool
     created_at: datetime
@@ -98,5 +116,5 @@ class PasswordChangeRequest(BaseModel):
     @classmethod
     def passwords_match(cls, v, info):
         if 'new_password' in info.data and v != info.data['new_password']:
-            raise ValueError('Les mots de passe ne correspondent pas')
+            raise ValueError('Les nouveaux mots de passe ne correspondent pas')
         return v

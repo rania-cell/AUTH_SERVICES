@@ -1,7 +1,26 @@
-from sqlalchemy import Column, BigInteger, String, Boolean, DateTime, ForeignKey, Text, Integer, Double
+from sqlalchemy import Column, BigInteger, String, Boolean, DateTime, ForeignKey, Text, Integer, Double, Table
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
+
+provider_category_association = Table(
+    'provider_category',
+    Base.metadata,
+    Column('provider_id', BigInteger, ForeignKey('provider.id', ondelete='CASCADE'), primary_key=True),
+    Column('category_id', BigInteger, ForeignKey('service_category.id', ondelete='CASCADE'), primary_key=True)
+)
+
+class ServiceCategory(Base):
+    __tablename__ = "service_category"
+    
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    name = Column(String(100), unique=True, nullable=False)
+    
+    providers = relationship(
+        "Provider",
+        secondary=provider_category_association,
+        back_populates="categories"
+    )
 
 class Provider(Base):
     __tablename__ = "provider"
@@ -21,10 +40,13 @@ class Provider(Base):
     trust_score = Column(Double, default=0.0)
     rating_count = Column(Integer, default=0)
     status = Column(String(20), default='ACTIVE')
-    
     is_available = Column(Boolean, default=True)
-    service_categories = Column(Text, default='')
-    documents = Column(Text)
+    
+    categories = relationship(
+        "ServiceCategory",
+        secondary=provider_category_association,
+        back_populates="providers"
+    )
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -32,12 +54,6 @@ class Provider(Base):
     user = relationship("User", back_populates="provider_profile")
     
     def get_service_categories_list(self):
-        if not self.service_categories:
+        if not self.categories:
             return []
-        return [x.strip() for x in self.service_categories.split(',') if x.strip()]
-    
-    def set_service_categories_list(self, categories_list):
-        if isinstance(categories_list, list):
-            self.service_categories = ','.join(str(x).upper().strip() for x in categories_list if x)
-        else:
-            self.service_categories = str(categories_list).upper().strip()
+        return [cat.name for cat in self.categories]
